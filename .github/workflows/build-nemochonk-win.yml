@@ -1,0 +1,61 @@
+name: build-nemochonk-win
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/build-nemochonk-win.yml"
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - name: Checkout Strata PR #10138 branch at pinned commit
+        uses: actions/checkout@v4
+        with:
+          repository: RubenTorney/Strata
+          ref: 616f12d40a2e9ffdc153c4d2fa2a4865b991b5f0
+          path: strata
+
+      - name: Install CUDA 12.8
+        uses: Jimver/cuda-toolkit@v0.2.24
+        with:
+          cuda: "12.8.0"
+          method: network
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "thrust", "visual_studio_integration"]'
+
+      - name: MSVC dev environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure (sm_86 only)
+        shell: pwsh
+        run: |
+          cmake -S strata/engine/src/nemochonk -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_CUDA_ARCHITECTURES=86
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --target strata-nemochonk nc_unit_test -j 4
+
+      - name: Package exe + CUDA runtime DLLs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build/strata-nemochonk.exe dist/
+          Copy-Item build/nc_unit_test.exe dist/
+          $cudaBin = Join-Path $env:CUDA_PATH "bin"
+          Copy-Item (Join-Path $cudaBin "cudart64_12.dll") dist/
+          Copy-Item (Join-Path $cudaBin "cublas64_12.dll") dist/
+          Copy-Item (Join-Path $cudaBin "cublasLt64_12.dll") dist/
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: strata-nemochonk-win-sm86
+          path: dist/
+          retention-days: 14
